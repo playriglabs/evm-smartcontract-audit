@@ -1,0 +1,34 @@
+# Identical compiler settings to the deployed contracts (solc 0.8.37, cancun,
+# optimizer 200 runs, via-IR). Only the library paths differ from the monorepo.
+[profile.default]
+solc = "0.8.37"
+evm_version = "cancun"
+src = "src"
+test = "test"
+script = "script"
+out = "out"
+libs = ["lib"]
+optimizer = true
+optimizer_runs = 200
+via_ir = true
+remappings = [
+    "forge-std/=lib/forge-std/src/",
+    "@openzeppelin/contracts/=lib/openzeppelin-contracts/contracts/",
+]
+fs_permissions = [
+    {access = "read", path = "./vectors"},
+    {access = "read", path = "./test/fixtures"},
+]
+
+[fmt]
+line_length = 100
+tab_width = 4
+bracket_spacing = false
+
+[fuzz]
+runs = 1000
+
+[invariant]
+runs = 256
+depth = 20
+fail_on_revert = false
