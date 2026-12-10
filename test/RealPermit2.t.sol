@@ -96,6 +96,8 @@ contract RealPermit2Test is Test, SigHelpers {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(token)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: PERMIT2
         });
 
@@ -177,7 +179,7 @@ contract RealPermit2Test is Test, SigHelpers {
 
         // Customer is msg.sender = Permit2 `owner`; the signed permit binds to them.
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p, permitSig), orderSig, address(0), "");
+        router.payERC20(o, encodePermit(p, permitSig), orderSig, address(0), "", new address[](0));
 
         assertEq(token.balanceOf(merchant) - m0, minOut - fee, "merchant settled");
         assertEq(token.balanceOf(treasury) - t0, fee, "treasury fee");

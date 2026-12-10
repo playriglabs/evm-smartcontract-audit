@@ -33,9 +33,24 @@ contract MockRouter {
     }
 
     /// @dev Native → settlement token swap. Consumes msg.value, delivers output.
+    /// @dev Where a swap's native input goes. A real DEX wraps it and hands it
+    ///      to a pool in the same call, so its own balance does not grow.
+    address public constant POOL = address(uint160(uint256(keccak256("mock.pool"))));
+
     function swapFromETH(address outputToken, uint256 outputAmount, address recipient) external payable {
-        // msg.value is the "input"; the router keeps it. No refund to the caller,
-        // so the PaymentRouter's native zero-resting-balance check holds.
+        // msg.value is the "input", all of it consumed by the pool.
+        _toPool(msg.value);
+        IERC20(outputToken).transfer(recipient, outputAmount);
+        _maybeReenter();
+    }
+
+    /// @dev An exact-output swap that keeps `keep` of the unspent value in the
+    ///      router instead of handing it back: SwapRouter02 without `refundETH`.
+    function swapFromETHKeepRemainder(address outputToken, uint256 outputAmount, address recipient, uint256 keep)
+        external
+        payable
+    {
+        _toPool(msg.value - keep);
         IERC20(outputToken).transfer(recipient, outputAmount);
         _maybeReenter();
     }
@@ -49,6 +64,7 @@ contract MockRouter {
         address recipient,
         uint256 refundAmount
     ) external payable {
+        _toPool(msg.value - refundAmount);
         IERC20(outputToken).transfer(recipient, outputAmount);
         (bool ok,) = msg.sender.call{value: refundAmount}("");
         require(ok, "mock: refund rejected");
@@ -58,6 +74,28 @@ contract MockRouter {
     /// @dev Partial fill: pulls only `consumeAmount` of what the caller approved
     ///      and holds, leaving the remainder stranded in the caller. Aggregators
     ///      do this when a route fills against less liquidity than quoted.
+    /// @dev A two-step route through `intermediate` whose second step spent less
+    ///      than the first produced: the surplus `leftover` comes back to the
+    ///      caller, as LI.FI's multi-step facet does. Mint `intermediate` here first.
+    function swapViaIntermediate(
+        address inputToken,
+        uint256 inputAmount,
+        address intermediate,
+        uint256 leftover,
+        address outputToken,
+        uint256 outputAmount,
+        address recipient
+    ) external payable {
+        if (inputToken == address(0)) {
+            _toPool(msg.value);
+        } else {
+            IERC20(inputToken).transferFrom(msg.sender, address(this), inputAmount);
+        }
+        IERC20(intermediate).transfer(msg.sender, leftover);
+        IERC20(outputToken).transfer(recipient, outputAmount);
+        _maybeReenter();
+    }
+
     function partialSwap(
         address inputToken,
         uint256 consumeAmount,
@@ -80,6 +118,11 @@ contract MockRouter {
 
     function revertingSwapPayable() external payable {
         revert("mock: bad swap");
+    }
+
+    function _toPool(uint256 amount) internal {
+        (bool ok,) = POOL.call{value: amount}("");
+        require(ok, "mock: pool rejected");
     }
 
     function _maybeReenter() internal {

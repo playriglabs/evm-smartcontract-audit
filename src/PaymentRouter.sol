@@ -51,7 +51,7 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
     using OrderHash for IPaymentRouter.Order;
 
     /// @dev Contract version (mirrors the EIP-712 `version` field).
-    string public constant VERSION = "1.0.0";
+    string public constant VERSION = "2.0.0";
 
     // ---------------------------------------------------------------------
     // Roles
@@ -161,6 +161,9 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
     error MerchantSafeNotRegistered(address safe);
     error MerchantSafeIsRevoked(address safe);
     error NotRegistryAuthority();
+    error NativeLeftInRouter();
+    error GuardianCannotRenounce();
+    error NotGuardianOrConfig();
 
     // ---------------------------------------------------------------------
     // Types
@@ -177,6 +180,10 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         ///      native and same-asset paths, where the input needs no separate
         ///      accounting.
         uint256 input;
+        /// @dev Tokens a route may pass through and hand back (audit M-03), with
+        ///      this contract's balance of each before the swap.
+        address[] residueTokens;
+        uint256[] residueBefore;
     }
 
     // ---------------------------------------------------------------------
@@ -201,6 +208,8 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         address feeRecipient_,
         address signer_,
         address[] memory settlementAssets,
+        address[] memory routers,
+        address[] memory inputAssets,
         address permit2_
     ) EIP712("Mayarin PaymentRouter", "1") {
         if (
@@ -222,6 +231,20 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
             if (asset == address(0)) revert ZeroAddress();
             isSettlementAssetWhitelisted[asset] = true;
             emit SettlementAssetWhitelisted(asset);
+        }
+        // Set here rather than through the timelock, so a redeploy runs on day one
+        // with the whitelist the previous router already had, not 48 hours later.
+        for (uint256 index = 0; index < routers.length; index += 1) {
+            address router = routers[index];
+            if (router == address(0)) revert ZeroAddress();
+            isRouterWhitelisted[router] = true;
+            emit RouterWhitelisted(router);
+        }
+        for (uint256 index = 0; index < inputAssets.length; index += 1) {
+            address asset = inputAssets[index];
+            if (asset == address(0)) revert ZeroAddress();
+            isInputAssetWhitelisted[asset] = true;
+            emit InputAssetWhitelisted(asset);
         }
         permit2 = IPermit2(permit2_);
         feeRecipient = feeRecipient_;
@@ -256,7 +279,8 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         Order calldata order,
         bytes calldata signature,
         address router,
-        bytes calldata data
+        bytes calldata data,
+        address[] calldata residueTokens
     ) external payable override nonReentrant whenNotPaused {
         // Native input always differs from the (ERC-20) settlement asset → swap.
         if (router == address(0) || data.length == 0) revert NoRoute();
@@ -266,7 +290,9 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         Baseline memory baseline = Baseline({
             native: address(this).balance - msg.value,
             settlement: IERC20(order.settlementToken).balanceOf(address(this)),
-            input: 0
+            input: 0,
+            residueTokens: residueTokens,
+            residueBefore: _balancesOf(residueTokens)
         });
         _execute(order, address(0), msg.value, router, data, true, baseline);
     }
@@ -277,7 +303,8 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         bytes calldata permitData,
         bytes calldata signature,
         address router,
-        bytes calldata data
+        bytes calldata data,
+        address[] calldata residueTokens
     ) external override nonReentrant whenNotPaused {
         (IPermit2.PermitSingle memory permit, bytes memory permitSig) =
             abi.decode(permitData, (IPermit2.PermitSingle, bytes));
@@ -296,15 +323,29 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         Baseline memory baseline = Baseline({
             native: address(this).balance,
             settlement: IERC20(order.settlementToken).balanceOf(address(this)),
-            input: sameAsset ? 0 : IERC20(inputAsset).balanceOf(address(this))
+            input: sameAsset ? 0 : IERC20(inputAsset).balanceOf(address(this)),
+            residueTokens: residueTokens,
+            residueBefore: _balancesOf(residueTokens)
         });
 
         // Interaction: authorize via the payer's Permit2 sig, then pull the input.
         // The permit's `spender` must be this contract or `transferFrom` reverts.
-        permit2.permit(msg.sender, permit, permitSig);
+        // Permit2 accepts the owner's signature from any caller and burns its nonce,
+        // so anyone who sees this transaction in a public mempool can submit the
+        // permit first and make this call revert (audit L-02). A failed permit is
+        // therefore not fatal: `transferFrom` is what enforces the allowance, and it
+        // pulls only from `msg.sender`, so only the payer's own authorization is
+        // ever spent — the one the front-runner just set, or one already granted.
+        try permit2.permit(msg.sender, permit, permitSig) {} catch {}
         permit2.transferFrom(msg.sender, address(this), uint160(inputAmount), inputAsset);
 
-        _execute(order, inputAsset, inputAmount, router, data, false, baseline);
+        // What arrived, not what the permit named: a fee-on-transfer token delivers
+        // less, and approving the DEX for the named amount would let it take the
+        // difference from balances this contract already holds (audit I-02).
+        uint256 received = IERC20(inputAsset).balanceOf(address(this))
+            - (sameAsset ? baseline.settlement : baseline.input);
+
+        _execute(order, inputAsset, received, router, data, false, baseline);
     }
 
     // ---------------------------------------------------------------------
@@ -319,9 +360,19 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         if (order.minOut == 0 || order.merchantSafe == address(0) || order.refundTo == address(0)) {
             revert InvalidOrder();
         }
+        // Paying or refunding this contract would leave the value here for good:
+        // there is no sweep (audit I-02).
+        if (order.merchantSafe == address(this) || order.refundTo == address(this)) {
+            revert InvalidOrder();
+        }
         if (order.fee >= order.minOut) revert FeeExceedsSettlement(); // merchant must be > 0
         if (!isSettlementAssetWhitelisted[order.settlementToken]) {
             revert SettlementAssetNotWhitelisted(order.settlementToken);
+        }
+        // A revocation is the guardian's per-merchant brake, so it holds whether or
+        // not the positive list is enforced (audit M-02).
+        if (isMerchantSafeRevoked[order.merchantSafe]) {
+            revert MerchantSafeIsRevoked(order.merchantSafe);
         }
         if (merchantRegistryEnforced && !isMerchantSafeRegistered[order.merchantSafe]) {
             revert MerchantSafeNotRegistered(order.merchantSafe);
@@ -356,7 +407,14 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         } else {
             if (!isRouterWhitelisted[router]) revert RouterNotWhitelisted(router);
             if (isNative) {
+                // An exact-output route that does not hand its unspent native back
+                // leaves it in the DEX router, where anyone can take it (SwapRouter02's
+                // `refundETH` pays whoever calls it). A real swap wraps or forwards
+                // what it spends, so the router's own balance growing means value was
+                // left behind; refuse rather than settle without the payer's change.
+                uint256 routerNativeBefore = router.balance;
                 _call(router, inputAmount, data);
+                if (router.balance > routerNativeBefore) revert NativeLeftInRouter();
             } else {
                 // Exact approval, reset to 0 after — no lingering allowance.
                 IERC20(inputAsset).forceApprove(router, inputAmount);
@@ -377,7 +435,12 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         // Send all output out — zero resting balance.
         IERC20 settlement = IERC20(order.settlementToken);
         settlement.safeTransfer(order.merchantSafe, settled);
-        settlement.safeTransfer(feeRecipient, order.fee);
+        // Skipped at zero like every other optional transfer: a token that checks
+        // its blocklist before the amount (USDC, EURC) would otherwise revert a
+        // fee-free payment whenever the treasury is blocked (audit L-03).
+        if (order.fee > 0) {
+            settlement.safeTransfer(feeRecipient, order.fee);
+        }
         if (refund > 0) {
             settlement.safeTransfer(order.refundTo, refund);
         }
@@ -442,10 +505,32 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
             emit ResidueRefunded(order.intentId, address(0), order.refundTo, residue);
         }
 
+        // A multi-step route hands the unspent part of an intermediate token back
+        // to this contract. It is the payer's, like unspent input (audit M-03).
+        // The list is not signed: whoever submits can only leave a token out, and
+        // what is found still goes to the signed `refundTo`. A token listed twice,
+        // or the input or settlement token, finds no growth the second time.
+        for (uint256 i = 0; i < baseline.residueTokens.length; ++i) {
+            IERC20 token = IERC20(baseline.residueTokens[i]);
+            uint256 tokenNow = token.balanceOf(address(this));
+            if (tokenNow > baseline.residueBefore[i]) {
+                uint256 residue = tokenNow - baseline.residueBefore[i];
+                token.safeTransfer(order.refundTo, residue);
+                emit ResidueRefunded(order.intentId, address(token), order.refundTo, residue);
+            }
+        }
+
         uint256 nativeBal = address(this).balance;
         uint256 tokenBal = IERC20(order.settlementToken).balanceOf(address(this));
         if (nativeBal != baseline.native || tokenBal != baseline.settlement) {
             revert RestingBalance(nativeBal, tokenBal);
+        }
+    }
+
+    function _balancesOf(address[] calldata tokens) internal view returns (uint256[] memory balances) {
+        balances = new uint256[](tokens.length);
+        for (uint256 i = 0; i < tokens.length; ++i) {
+            balances[i] = IERC20(tokens[i]).balanceOf(address(this));
         }
     }
 
@@ -464,13 +549,24 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
     // Admin — onlyRole(CONFIG_ROLE) (held by the TimelockController)
     // ---------------------------------------------------------------------
 
+    /// @dev Removing a router or an asset only narrows what this contract can do,
+    ///      so the guardian may do it at once. A whitelisted DEX can be upgraded
+    ///      faster than the 48-hour timelock could delist it (audit I-03). Adding
+    ///      stays behind the timelock.
+    modifier onlyGuardianOrConfig() {
+        if (!hasRole(GUARDIAN_ROLE, msg.sender) && !hasRole(CONFIG_ROLE, msg.sender)) {
+            revert NotGuardianOrConfig();
+        }
+        _;
+    }
+
     function addRouter(address router) external onlyRole(CONFIG_ROLE) {
         if (router == address(0)) revert ZeroAddress();
         isRouterWhitelisted[router] = true;
         emit RouterWhitelisted(router);
     }
 
-    function removeRouter(address router) external onlyRole(CONFIG_ROLE) {
+    function removeRouter(address router) external onlyGuardianOrConfig {
         isRouterWhitelisted[router] = false;
         emit RouterRemoved(router);
     }
@@ -481,7 +577,7 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         emit InputAssetWhitelisted(asset);
     }
 
-    function removeInputAsset(address asset) external onlyRole(CONFIG_ROLE) {
+    function removeInputAsset(address asset) external onlyGuardianOrConfig {
         isInputAssetWhitelisted[asset] = false;
         emit InputAssetRemoved(asset);
     }
@@ -492,7 +588,7 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         emit SettlementAssetWhitelisted(asset);
     }
 
-    function removeSettlementAsset(address asset) external onlyRole(CONFIG_ROLE) {
+    function removeSettlementAsset(address asset) external onlyGuardianOrConfig {
         isSettlementAssetWhitelisted[asset] = false;
         emit SettlementAssetRemoved(asset);
     }
@@ -525,6 +621,13 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
         if (!hasRole(GUARDIAN_ROLE, msg.sender) && !hasRole(CONFIG_ROLE, msg.sender)) {
             revert NotRegistryAuthority();
         }
+        if (safe == address(0)) revert ZeroAddress();
+        // With the positive list enforced an unregistered Safe cannot be paid, so
+        // revoking it changes nothing now and later blocks `registerMerchantSafe`
+        // until the timelock reinstates it (audit I-01).
+        if (merchantRegistryEnforced && !isMerchantSafeRegistered[safe]) {
+            revert MerchantSafeNotRegistered(safe);
+        }
         isMerchantSafeRegistered[safe] = false;
         isMerchantSafeRevoked[safe] = true;
         emit MerchantSafeRevoked(safe, msg.sender);
@@ -550,6 +653,14 @@ contract PaymentRouter is IPaymentRouter, AccessControl, Pausable, ReentrancyGua
     // cannot defeat containment. Pause never traps value (zero resting balance),
     // and unpause goes through the timelock, after investigation.
     // ---------------------------------------------------------------------
+
+    /// @notice A guardian cannot give up its role: with it gone, nobody can pause
+    ///         until the timelock grants it again, 48 hours later (audit I-01).
+    ///         The timelock can still take it away with `revokeRole`.
+    function renounceRole(bytes32 role, address callerConfirmation) public override {
+        if (role == GUARDIAN_ROLE) revert GuardianCannotRenounce();
+        super.renounceRole(role, callerConfirmation);
+    }
 
     function pause() external onlyRole(GUARDIAN_ROLE) {
         _pause();

@@ -57,6 +57,8 @@ contract InvariantsTest is Test, SigHelpers {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(usdc)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
 
@@ -110,7 +112,7 @@ contract InvariantsTest is Test, SigHelpers {
         vm.deal(customer, 100 ether);
         uint256 customerBefore = customer.balance;
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(minOut)); // output == minOut
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(minOut), new address[](0)); // output == minOut
         assertEq(usdc.balanceOf(merchant), minOut - fee, "merchant");
         assertEq(usdc.balanceOf(treasury), fee, "treasury");
         assertEq(customer.balance, customerBefore - 1 ether, "no USDC refund (refund was 0)");
@@ -127,7 +129,7 @@ contract InvariantsTest is Test, SigHelpers {
         vm.deal(customer, 100 ether);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, output, minOut));
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(output));
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(output), new address[](0));
         assertFalse(router.consumed(id), "revert undoes consume");
         assertEq(address(router).balance, 0, "native resting after revert");
         assertEq(usdc.balanceOf(address(router)), 0, "token resting after revert");
@@ -140,13 +142,13 @@ contract InvariantsTest is Test, SigHelpers {
         bytes memory sig = signOrder(address(router), o, signerPk);
         vm.deal(customer, 100 ether);
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(120e6), new address[](0));
         assertTrue(router.consumed(id));
         // Reuse the same signed order: rejected regardless of how it's re-routed.
         vm.deal(customer, 100 ether);
         vm.prank(customer);
         vm.expectRevert(PaymentRouter.AlreadyConsumed.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(200e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(200e6), new address[](0));
         assertTrue(router.consumed(id), "still consumed once");
     }
 
@@ -159,7 +161,7 @@ contract InvariantsTest is Test, SigHelpers {
         vm.deal(customer, 100 ether);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, output, minOut));
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(output));
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(output), new address[](0));
         // Merchant never received anything; intent not consumed.
         assertEq(usdc.balanceOf(merchant), 0, "merchant untouched");
         assertFalse(router.consumed(id));
@@ -182,14 +184,14 @@ contract InvariantsTest is Test, SigHelpers {
         // order. nonReentrant blocks the inner call; the bubble-up reverts the
         // whole payment — no double settle, no trapped value.
         bytes memory reenterData =
-            abi.encodeWithSelector(router.payEth.selector, o, sig, address(dex), swapData);
+            abi.encodeWithSelector(router.payEth.selector, o, sig, address(dex), swapData, new address[](0));
         dex.setReenter(address(router), reenterData);
 
         vm.deal(customer, 100 ether);
         uint256 customerBefore = customer.balance;
         vm.prank(customer);
         vm.expectRevert(ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), swapData);
+        router.payEth{value: 1 ether}(o, sig, address(dex), swapData, new address[](0));
 
         assertEq(customer.balance, customerBefore, "native returned to payer");
         assertEq(address(router).balance, 0, "router holds no native");
@@ -215,13 +217,13 @@ contract InvariantsTest is Test, SigHelpers {
 
         // Reenter router.payERC20 mid-swap; nonReentrant blocks it.
         bytes memory reenterData =
-            abi.encodeWithSelector(router.payERC20.selector, o, abi.encode(p, ""), sig, address(dex), swapData);
+            abi.encodeWithSelector(router.payERC20.selector, o, abi.encode(p, ""), sig, address(dex), swapData, new address[](0));
         dex.setReenter(address(router), reenterData);
 
         uint256 customerWethBefore = weth.balanceOf(customer);
         vm.prank(customer);
         vm.expectRevert(ReentrancyGuard.ReentrancyGuardReentrantCall.selector);
-        router.payERC20(o, abi.encode(p, ""), sig, address(dex), swapData);
+        router.payERC20(o, abi.encode(p, ""), sig, address(dex), swapData, new address[](0));
 
         assertEq(weth.balanceOf(customer), customerWethBefore, "input returned to payer");
         assertEq(weth.balanceOf(address(router)), 0, "router holds no input");
@@ -314,7 +316,7 @@ contract PayHandler is Test, SigHelpers {
         try router.payEth{value: 1 ether}(
             o, sig, address(dex),
             abi.encodeWithSelector(dex.swapFromETH.selector, address(usdc), output, address(router))
-        ) {} catch {}
+        , new address[](0)) {} catch {}
     }
 
     function payERC20Cross(uint256 intentSeed, uint256 minOut, uint256 feeBps, uint256 outputDelta, bool reuse) external {
@@ -344,7 +346,7 @@ contract PayHandler is Test, SigHelpers {
         try router.payERC20(
             o, abi.encode(p, ""), sig, address(dex),
             abi.encodeWithSelector(dex.swap.selector, address(weth), inputAmount, address(usdc), output, address(router))
-        ) {} catch {}
+        , new address[](0)) {} catch {}
     }
 
     function payERC20Same(uint256 intentSeed, uint256 minOut, uint256 feeBps, uint256 outputDelta, bool reuse) external {
@@ -370,7 +372,7 @@ contract PayHandler is Test, SigHelpers {
             makeOrder(intentId, address(usdc), minOut_, fee, merchant, customer, block.timestamp + 3600);
         bytes memory sig = signOrder(address(router), o, signerPk);
         vm.prank(customer);
-        try router.payERC20(o, abi.encode(p, ""), sig, address(0), "") {} catch {}
+        try router.payERC20(o, abi.encode(p, ""), sig, address(0), "", new address[](0)) {} catch {}
     }
 
     /// @dev The griefing move, interleaved with real payments: donate settlement

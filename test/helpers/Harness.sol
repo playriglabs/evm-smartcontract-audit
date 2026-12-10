@@ -69,6 +69,8 @@ abstract contract Harness is Test, SigHelpers {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(usdc)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
 

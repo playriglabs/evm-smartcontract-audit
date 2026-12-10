@@ -112,42 +112,42 @@ contract PaymentRouterTest is Harness {
         uint256 otherPk = 0x1234;
         bytes memory sig = signOrder(address(router), o, otherPk); // not the configured signer
         vm.expectRevert(PaymentRouter.InvalidSigner.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_reverts_expired_deadline() public {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, block.timestamp - 1); // past → expired
         bytes memory sig = sign(o);
         vm.expectRevert(PaymentRouter.ExpiredOrder.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_reverts_malformed_signature() public {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, deadlineIn(3600));
         bytes memory badSig = new bytes(64); // wrong length → ECDSA rejects
         vm.expectRevert(); // OZ ECDSAInvalidSignature bubbles up
-        router.payEth{value: 1 ether}(o, badSig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, badSig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_reverts_fee_exceeds_settlement() public {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 100e6, deadlineIn(3600)); // fee == minOut
         bytes memory sig = sign(o);
         vm.expectRevert(PaymentRouter.FeeExceedsSettlement.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_reverts_invalid_order_zero_minOut() public {
         IPaymentRouter.Order memory o = order(INTENT, 0, 0, deadlineIn(3600));
         bytes memory sig = sign(o);
         vm.expectRevert(PaymentRouter.InvalidOrder.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(0));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(0), new address[](0));
     }
 
     function test_reverts_no_route_native() public {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, deadlineIn(3600));
         bytes memory sig = sign(o);
         vm.expectRevert(PaymentRouter.NoRoute.selector);
-        router.payEth{value: 1 ether}(o, sig, address(0), "");
+        router.payEth{value: 1 ether}(o, sig, address(0), "", new address[](0));
     }
 
     // ------------------------------------------------------------------
@@ -180,7 +180,7 @@ contract PaymentRouterTest is Harness {
             deadline: o.deadline
         });
 
-        router.payEth{value: inputAmount}(o, sig, address(dex), ethSwapData(output));
+        router.payEth{value: inputAmount}(o, sig, address(dex), ethSwapData(output), new address[](0));
 
         // Fee split + excess refund, exact.
         assertEq(usdc.balanceOf(merchant) - merchantBefore, minOut - fee, "merchant");
@@ -198,7 +198,7 @@ contract PaymentRouterTest is Harness {
         bytes memory sig = sign(o);
         uint256 shortOutput = 99e6; // < minOut
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, shortOutput, 100e6));
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(shortOutput));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(shortOutput), new address[](0));
         // Revert undoes the consume — the order is retryable.
         assertFalse(router.consumed(INTENT));
     }
@@ -206,9 +206,9 @@ contract PaymentRouterTest is Harness {
     function test_payEth_replay_rejected() public {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, deadlineIn(3600));
         bytes memory sig = sign(o);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
         vm.expectRevert(PaymentRouter.AlreadyConsumed.selector);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_payEth_exact_minOut_no_refund() public {
@@ -217,7 +217,7 @@ contract PaymentRouterTest is Harness {
         IPaymentRouter.Order memory o = order(INTENT, minOut, fee, deadlineIn(3600));
         bytes memory sig = sign(o);
         uint256 customerBefore = usdc.balanceOf(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(minOut)); // output == minOut
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(minOut), new address[](0)); // output == minOut
         assertEq(usdc.balanceOf(merchant), minOut - fee, "merchant");
         assertEq(usdc.balanceOf(treasury), fee, "treasury");
         assertEq(usdc.balanceOf(customer) - customerBefore, 0, "no refund when output==minOut");
@@ -228,7 +228,7 @@ contract PaymentRouterTest is Harness {
         bytes memory sig = sign(o);
         usdc.mint(address(badDex), 1_000_000e6);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.RouterNotWhitelisted.selector, address(badDex)));
-        router.payEth{value: 1 ether}(o, sig, address(badDex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(badDex), ethSwapData(100e6), new address[](0));
     }
 
     function test_payEth_router_revert_bubbles() public {
@@ -236,7 +236,7 @@ contract PaymentRouterTest is Harness {
         bytes memory sig = sign(o);
         bytes memory data = abi.encodeWithSelector(dex.revertingSwapPayable.selector);
         vm.expectRevert("mock: bad swap");
-        router.payEth{value: 1 ether}(o, sig, address(dex), data);
+        router.payEth{value: 1 ether}(o, sig, address(dex), data, new address[](0));
         assertFalse(router.consumed(INTENT), "revert undoes consume");
     }
 
@@ -246,7 +246,7 @@ contract PaymentRouterTest is Harness {
         vm.prank(admin); // admin holds GUARDIAN_ROLE
         router.pause();
         vm.expectRevert(abi.encodeWithSelector(Pausable.EnforcedPause.selector));
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(100e6), new address[](0));
     }
 
     function test_zero_resting_balance_after_success() public {
@@ -255,7 +255,7 @@ contract PaymentRouterTest is Harness {
             bytes32 id = keccak256(abi.encode("intent", i));
             IPaymentRouter.Order memory o = order(id, 100e6, 1e6, deadlineIn(3600));
             bytes memory sig = sign(o);
-            router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(150e6));
+            router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(150e6), new address[](0));
             assertEq(address(router).balance, 0, "native resting after run");
             assertEq(usdc.balanceOf(address(router)), 0, "token resting after run");
         }

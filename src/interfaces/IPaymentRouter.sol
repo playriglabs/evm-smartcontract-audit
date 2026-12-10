@@ -56,11 +56,14 @@ interface IPaymentRouter {
     /// @param signature EIP-712 signature over `order` from the backend signer.
     /// @param router    Whitelisted DEX router (address(0) not allowed for native).
     /// @param data      Calldata that performs the swap, recipient = this contract.
+    /// @param residueTokens Intermediate tokens the route may hand back; any growth
+    ///                      in them goes to `refundTo`. Not signed.
     function payEth(
         Order calldata order,
         bytes calldata signature,
         address router,
-        bytes calldata data
+        bytes calldata data,
+        address[] calldata residueTokens
     ) external payable;
 
     /// @notice Pay with an ERC-20 via Permit2. Pulls `permit`'s amount of the
@@ -72,11 +75,14 @@ interface IPaymentRouter {
     /// @param router     Whitelisted DEX router; address(0) allowed only for the
     ///                   same-asset no-op path.
     /// @param data       Swap calldata, recipient = this contract; empty for no-op.
+    /// @param residueTokens Intermediate tokens the route may hand back; any growth
+    ///                      in them goes to `refundTo`. Not signed.
     function payERC20(
         Order calldata order,
         bytes calldata permitData,
         bytes calldata signature,
         address router,
-        bytes calldata data
+        bytes calldata data,
+        address[] calldata residueTokens
     ) external;
 }

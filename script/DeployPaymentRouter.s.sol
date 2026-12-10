@@ -9,10 +9,13 @@ import {PaymentRouter} from "../src/PaymentRouter.sol";
 /// @notice Deploys the router and its admin surface. Needs a funded deployer key,
 ///         an RPC URL, and explicit sign-off.
 ///
-///         **This alone does not give a working router.** The constructor
-///         whitelists settlement assets only; DEX routers and payer input assets
-///         are timelocked config calls, so run `ConfigurePaymentRouter.s.sol`
-///         next or the first swap payment reverts `RouterNotWhitelisted`.
+///         The constructor whitelists SETTLEMENT_TOKENS, DEX_ROUTERS and
+///         INPUT_ASSETS, so the router works as soon as it is deployed. Later
+///         additions go through the timelock (`ConfigurePaymentRouter.s.sol`).
+///
+///         REUSE_TIMELOCK, when set, is an existing TimelockController on this
+///         chain that the new router answers to, so a redeploy keeps the Safe and
+///         the delay already in place. Without it a new timelock is deployed.
 ///
 /// @dev Deploys the full admin surface in one script: an OZ `TimelockController`
 ///      (the multisig is proposer + executor + admin) and the `PaymentRouter`
@@ -81,43 +84,56 @@ contract DeployPaymentRouter is Script {
         // required: a router with no admitted settlement asset can serve no
         // payment, and adding one later costs the full timelock delay.
         address[] memory settlementTokens = vm.envAddress("SETTLEMENT_TOKENS", ",");
+        address[] memory dexRouters = vm.envOr("DEX_ROUTERS", ",", new address[](0));
+        address[] memory inputAssets = vm.envOr("INPUT_ASSETS", ",", new address[](0));
+        address reuseTimelock = vm.envOr("REUSE_TIMELOCK", address(0));
+        if (reuseTimelock != address(0) && reuseTimelock.code.length == 0) {
+            revert("REUSE_TIMELOCK has no code on this chain");
+        }
         uint256 delay = vm.envOr("TIMELOCK_DELAY", DEFAULT_DELAY);
 
         vm.startBroadcast();
 
         // The multisig schedules + executes config ops after `delay`.
-        address[] memory proposers = new address[](1);
-        proposers[0] = multisig;
-        address[] memory executors = new address[](1);
-        executors[0] = multisig;
-        TimelockController timelock = new TimelockController(delay, proposers, executors, multisig);
+        address timelock = reuseTimelock;
+        if (timelock == address(0)) {
+            address[] memory proposers = new address[](1);
+            proposers[0] = multisig;
+            address[] memory executors = new address[](1);
+            executors[0] = multisig;
+            timelock = address(new TimelockController(delay, proposers, executors, multisig));
+        }
 
         // The router grants DEFAULT_ADMIN + CONFIG_ROLE to `timelock` and
         // GUARDIAN_ROLE to `guardian` in its constructor — no role wiring needed.
         router = new PaymentRouter({
-            timelock: address(timelock),
+            timelock: timelock,
             guardian: guardian,
             feeRecipient_: feeRecipient,
             signer_: signer,
             settlementAssets: settlementTokens,
+            routers: dexRouters,
+            inputAssets: inputAssets,
             permit2_: PERMIT2
         });
 
         vm.stopBroadcast();
 
-        console2.log("TimelockController:", address(timelock));
+        console2.log("TimelockController:", timelock);
         console2.log("PaymentRouter:    ", address(router));
         for (uint256 index = 0; index < settlementTokens.length; index += 1) {
             console2.log("Settlement asset: ", settlementTokens[index]);
         }
+        for (uint256 index = 0; index < dexRouters.length; index += 1) {
+            console2.log("DEX router:       ", dexRouters[index]);
+        }
+        for (uint256 index = 0; index < inputAssets.length; index += 1) {
+            console2.log("Input asset:      ", inputAssets[index]);
+        }
         console2.log("Permit2:          ", PERMIT2);
 
-        console2.log("");
-        console2.log("NEXT: whitelist DEX routers and input assets, or no swap");
-        console2.log("payment can execute. See ConfigurePaymentRouter.s.sol.");
-
-        // Post-deploy config (router/input-asset whitelist, feeRecipient, signer
-        // rotation) goes through `timelock.schedule` → `delay` → `timelock.execute`,
-        // not here. See packages/contracts/payment-router/README.md §Admin model.
+        // Later config (a new router or asset, feeRecipient, signer rotation) goes
+        // through `timelock.schedule` → `delay` → `timelock.execute`.
+        // See packages/contracts/payment-router/README.md §Admin model.
     }
 }
