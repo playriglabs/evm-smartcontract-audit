@@ -50,7 +50,7 @@ contract MockERC20 {
         return true;
     }
 
-    function _transfer(address from, address to, uint256 amount) internal {
+    function _transfer(address from, address to, uint256 amount) internal virtual {
         if (balanceOf[from] < amount) revert("ERC20: insufficient balance");
         balanceOf[from] -= amount;
         balanceOf[to] += amount;

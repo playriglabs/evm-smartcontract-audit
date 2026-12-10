@@ -58,7 +58,7 @@ contract MultiSettlementTest is Harness {
         vm.deal(customer, 10 ether);
         bytes memory usdcSig = sign(usdcOrder);
         vm.prank(customer);
-        router.payEth{value: 1 ether}(usdcOrder, usdcSig, address(dex), ethSwapData(120e6));
+        router.payEth{value: 1 ether}(usdcOrder, usdcSig, address(dex), ethSwapData(120e6), new address[](0));
 
         assertEq(usdc.balanceOf(merchant), 99e6, "merchant settled in USDC");
 
@@ -69,7 +69,7 @@ contract MultiSettlementTest is Harness {
         );
         bytes memory altSig = sign(altOrder);
         vm.prank(customer);
-        router.payEth{value: 1 ether}(altOrder, altSig, address(dex), altSwap);
+        router.payEth{value: 1 ether}(altOrder, altSig, address(dex), altSwap, new address[](0));
 
         assertEq(alt.balanceOf(merchant), 99_00, "merchant settled in ALT");
         assertEq(usdc.balanceOf(address(router)), 0, "no USDC rests");
@@ -86,7 +86,7 @@ contract MultiSettlementTest is Harness {
         bytes memory sig = sign(o);
         vm.deal(customer, 10 ether);
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), swap);
+        router.payEth{value: 1 ether}(o, sig, address(dex), swap, new address[](0));
 
         assertEq(alt.balanceOf(merchant), 34_650_00, "35_000.00 ALT less a 350.00 fee");
         assertEq(alt.balanceOf(treasury), 350_00, "treasury");
@@ -111,7 +111,7 @@ contract MultiSettlementTest is Harness {
             )
         );
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6), new address[](0));
     }
 
     /// @dev A validly signed order for a de-listed asset stops working the moment
@@ -131,7 +131,7 @@ contract MultiSettlementTest is Harness {
             )
         );
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120_00));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120_00), new address[](0));
     }
 
     /// @dev Changing `settlementToken` after signing invalidates the signature —
@@ -145,7 +145,7 @@ contract MultiSettlementTest is Harness {
         vm.deal(customer, 1 ether);
         vm.expectRevert(PaymentRouter.InvalidSigner.selector);
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120_00));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120_00), new address[](0));
     }
 
     // ------------------------------------------------------------------
@@ -162,7 +162,7 @@ contract MultiSettlementTest is Harness {
         bytes memory sig = sign(o);
 
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(0), "");
+        router.payERC20(o, encodePermit(p), sig, address(0), "", new address[](0));
 
         assertEq(alt.balanceOf(merchant), 99_00, "merchant settled");
         assertEq(alt.balanceOf(customer), 50_00, "excess refunded in ALT");
@@ -181,6 +181,8 @@ contract MultiSettlementTest is Harness {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: none,
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
     }
@@ -196,6 +198,8 @@ contract MultiSettlementTest is Harness {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: withZero,
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
     }

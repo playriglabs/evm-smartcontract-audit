@@ -78,6 +78,8 @@ contract AdminTest is Test, SigHelpers {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(usdc)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
 
@@ -199,11 +201,11 @@ contract AdminTest is Test, SigHelpers {
         vm.startPrank(nobody);
         vm.expectRevert(_unauthorized(nobody, CONFIG_ROLE));
         router.addRouter(makeAddr("r1"));
-        vm.expectRevert(_unauthorized(nobody, CONFIG_ROLE));
+        vm.expectRevert(PaymentRouter.NotGuardianOrConfig.selector);
         router.removeRouter(makeAddr("r2"));
         vm.expectRevert(_unauthorized(nobody, CONFIG_ROLE));
         router.addInputAsset(makeAddr("a1"));
-        vm.expectRevert(_unauthorized(nobody, CONFIG_ROLE));
+        vm.expectRevert(PaymentRouter.NotGuardianOrConfig.selector);
         router.removeInputAsset(makeAddr("a2"));
         vm.expectRevert(_unauthorized(nobody, CONFIG_ROLE));
         router.setFeeRecipient(makeAddr("fr"));
@@ -308,7 +310,7 @@ contract AdminTest is Test, SigHelpers {
 
         // Before pause: pay works.
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), _ethData(120e6), new address[](0));
         assertTrue(router.consumed(INTENT), "first pay settled");
 
         // Guardian pauses instantly — no schedule, no delay.
@@ -322,14 +324,14 @@ contract AdminTest is Test, SigHelpers {
         bytes memory sig2 = signOrder(address(router), o2, signerPk);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(Pausable.EnforcedPause.selector));
-        router.payEth{value: 1 ether}(o2, sig2, address(dex), _ethData(120e6));
+        router.payEth{value: 1 ether}(o2, sig2, address(dex), _ethData(120e6), new address[](0));
         assertFalse(router.consumed(id2), "paused pay did not consume");
 
         // The timelock unpauses after its delay; pays resume.
         _executeCall(abi.encodeCall(router.unpause, ()));
         assertFalse(router.paused());
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o2, sig2, address(dex), _ethData(120e6));
+        router.payEth{value: 1 ether}(o2, sig2, address(dex), _ethData(120e6), new address[](0));
         assertTrue(router.consumed(id2), "resumed pay settled");
     }
 

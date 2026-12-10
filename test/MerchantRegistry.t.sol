@@ -37,6 +37,8 @@ contract MerchantRegistryTest is Harness {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(usdc)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
         vm.startPrank(admin);
@@ -60,7 +62,7 @@ contract MerchantRegistryTest is Harness {
         bytes memory permitData = encodePermit(p);
         if (expected.length > 0) vm.expectRevert(expected);
         vm.prank(customer);
-        router.payERC20(o, permitData, sig, address(0), "");
+        router.payERC20(o, permitData, sig, address(0), "", new address[](0));
     }
 
     // ------------------------------------------------------------------
@@ -155,7 +157,7 @@ contract MerchantRegistryTest is Harness {
         _attempt(
             keccak256("e"),
             merchant,
-            abi.encodeWithSelector(PaymentRouter.MerchantSafeNotRegistered.selector, merchant)
+            abi.encodeWithSelector(PaymentRouter.MerchantSafeIsRevoked.selector, merchant)
         );
     }
 
@@ -234,6 +236,8 @@ contract MerchantRegistryTest is Harness {
             feeRecipient_: treasury,
             signer_: signerAddr,
             settlementAssets: _oneSettlementAsset(address(usdc)),
+            routers: new address[](0),
+            inputAssets: new address[](0),
             permit2_: address(permit2)
         });
 

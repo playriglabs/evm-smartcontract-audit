@@ -41,7 +41,7 @@ contract ResidueTest is Harness {
         bytes memory sig = sign(o);
 
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6), new address[](0));
 
         assertEq(usdc.balanceOf(merchant), 99e6, "merchant settled through the donation");
         assertEq(usdc.balanceOf(address(router)), dust, "donation still stuck, still unsweepable");
@@ -56,7 +56,7 @@ contract ResidueTest is Harness {
         bytes memory sig = sign(o);
 
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6), new address[](0));
 
         assertEq(usdc.balanceOf(merchant), 99e6, "merchant settled");
         assertEq(address(router).balance, 1 wei, "forced native still stuck");
@@ -71,7 +71,7 @@ contract ResidueTest is Harness {
         bytes memory sig = sign(o);
 
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(0), "");
+        router.payERC20(o, encodePermit(p), sig, address(0), "", new address[](0));
 
         assertEq(usdc.balanceOf(merchant), 99e6, "merchant settled");
         assertEq(usdc.balanceOf(customer), 50e6, "excess refunded");
@@ -92,7 +92,7 @@ contract ResidueTest is Harness {
             abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, minOut - 1, minOut)
         );
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(minOut - 1));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(minOut - 1), new address[](0));
     }
 
     function test_fuzz_donation_never_blocks_payment(uint256 dust, uint256 nativeDust) public {
@@ -105,7 +105,7 @@ contract ResidueTest is Harness {
         bytes memory sig = sign(o);
 
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapData(120e6), new address[](0));
 
         assertEq(usdc.balanceOf(merchant), 99e6, "merchant settled");
         assertEq(usdc.balanceOf(address(router)), dust, "settlement donation conserved");
@@ -126,7 +126,7 @@ contract ResidueTest is Harness {
         emit ResidueRefunded(INTENT, address(0), customer, nativeRefund);
 
         vm.prank(customer);
-        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapDataWithRefund(120e6, nativeRefund));
+        router.payEth{value: 1 ether}(o, sig, address(dex), ethSwapDataWithRefund(120e6, nativeRefund), new address[](0));
 
         assertEq(before - customer.balance, 1 ether - nativeRefund, "unspent native came back");
         assertEq(address(router).balance, 0, "nothing rests");
@@ -146,7 +146,7 @@ contract ResidueTest is Harness {
         vm.prank(customer);
         router.payERC20(
             o, encodePermit(p), sig, address(dex), ercPartialSwapData(address(weth), consumed, 120e6)
-        );
+        , new address[](0));
 
         assertEq(weth.balanceOf(customer), inputAmount - consumed, "unconsumed input returned");
         assertEq(weth.balanceOf(address(router)), 0, "no input rests");

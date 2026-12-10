@@ -34,6 +34,7 @@ contract RouterCalldataTest is Harness {
     bytes internal fixtureSignature;
     address internal fixtureDex;
     bytes internal fixtureSwapData;
+    address[] internal fixtureResidueTokens;
 
     function setUp() public override {
         super.setUp();
@@ -50,6 +51,7 @@ contract RouterCalldataTest is Harness {
         fixtureSignature = vm.parseJsonBytes(fixture, ".signature");
         fixtureDex = vm.parseJsonAddress(fixture, ".dex");
         fixtureSwapData = vm.parseJsonBytes(fixture, ".swapCallData");
+        fixtureResidueTokens = vm.parseJsonAddressArray(fixture, ".residueTokens");
     }
 
     // ------------------------------------------------------------------
@@ -64,7 +66,8 @@ contract RouterCalldataTest is Harness {
                 fixtureOrder,
                 fixtureSignature,
                 fixtureDex,
-                fixtureSwapData
+                fixtureSwapData,
+                fixtureResidueTokens
             ),
             "payEth calldata"
         );
@@ -79,7 +82,8 @@ contract RouterCalldataTest is Harness {
                 abi.encode(_permit(vm.parseJsonAddress(fixture, ".permit.token")), _permitSig()),
                 fixtureSignature,
                 fixtureDex,
-                fixtureSwapData
+                fixtureSwapData,
+                fixtureResidueTokens
             ),
             "payERC20 cross-asset calldata"
         );
@@ -96,7 +100,8 @@ contract RouterCalldataTest is Harness {
                 abi.encode(_permit(vm.parseJsonAddress(fixture, ".usdc")), _permitSig()),
                 fixtureSignature,
                 address(0),
-                bytes("")
+                bytes(""),
+                new address[](0)
             ),
             "payERC20 same-asset calldata"
         );

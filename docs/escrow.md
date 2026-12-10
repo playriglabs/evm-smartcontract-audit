@@ -82,8 +82,8 @@ addresses stay valid.
   merchant's `buyerProtection` when the rail names the payer's wallet, the path
   is not x402, and the chain is an escrow chain.
 - The engine passes `escrow + payer` to the planner. Contract path: payer =
-  order `refundTo`. Deposit-match: `refundTo` is the treasury, so payer = the
-  wallet on the rail. A deposit priced without a signed order is refused rather
+  order `refundTo`. Deposit-match: `refundTo` is the operator (EVM) or the
+  treasury, so payer = the wallet on the rail. A deposit priced without a signed order is refused rather
   than settled to the merchant.
 - `ApiContractPlanner` fills the arbiter (merchant's, else `ESCROW_ARBITER`),
   refuses one equal to payer or payee, fixes `releaseAfter = lock + hold` and

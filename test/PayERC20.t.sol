@@ -53,7 +53,7 @@ contract PayERC20Test is Harness {
         uint256 c0 = usdc.balanceOf(customer);
 
         vm.prank(customer);
-        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, output));
+        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, output), new address[](0));
 
         assertEq(usdc.balanceOf(merchant) - m0, minOut - fee, "merchant");
         assertEq(usdc.balanceOf(treasury) - t0, fee, "treasury");
@@ -77,7 +77,7 @@ contract PayERC20Test is Harness {
         bytes memory sig = sign(o);
         uint256 output = 1600e6;
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, output));
+        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, output), new address[](0));
         assertEq(usdc.balanceOf(merchant), minOut - 5e6, "merchant gets USDC minor units");
         assertEq(usdc.balanceOf(customer), output - minOut, "excess in USDC minor units");
     }
@@ -89,7 +89,7 @@ contract PayERC20Test is Harness {
         uint256 shortOutput = 99e6;
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, shortOutput, minOut));
-        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, shortOutput));
+        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, shortOutput), new address[](0));
         assertFalse(router.consumed(INTENT), "revert undoes consume");
     }
 
@@ -101,7 +101,7 @@ contract PayERC20Test is Harness {
         bytes memory sig = sign(o);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.AssetNotWhitelisted.selector, address(doge)));
-        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(doge), 1_000e8, 100e6));
+        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(doge), 1_000e8, 100e6), new address[](0));
     }
 
     function test_payERC20_nonWhitelisted_router_reverts() public {
@@ -111,7 +111,7 @@ contract PayERC20Test is Harness {
         usdc.mint(address(badDex), 1_000_000e6);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.RouterNotWhitelisted.selector, address(badDex)));
-        router.payERC20(o, permitData, sig, address(badDex), ercSwapData(address(weth), inputAmount, 100e6));
+        router.payERC20(o, permitData, sig, address(badDex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
     }
 
     function test_payERC20_replay_rejected() public {
@@ -119,13 +119,13 @@ contract PayERC20Test is Harness {
         (IPaymentRouter.Order memory o, bytes memory sig, bytes memory permitData, uint256 inputAmount) =
             _crossAssetOrder(minOut, 1e6);
         vm.prank(customer);
-        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6));
+        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
         // Second attempt: same intentId, fresh permit (new nonce) — still rejected.
         fund(address(weth), customer, inputAmount);
         IPermit2.PermitSingle memory p2 = buildPermit(address(weth), inputAmount, NONCE + 1);
         vm.prank(customer);
         vm.expectRevert(PaymentRouter.AlreadyConsumed.selector);
-        router.payERC20(o, encodePermit(p2), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6));
+        router.payERC20(o, encodePermit(p2), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
     }
 
     function test_payERC20_reverts_when_paused() public {
@@ -136,7 +136,7 @@ contract PayERC20Test is Harness {
         router.pause();
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(Pausable.EnforcedPause.selector));
-        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6));
+        router.payERC20(o, permitData, sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
     }
 
     function test_payERC20_router_revert_bubbles() public {
@@ -148,7 +148,7 @@ contract PayERC20Test is Harness {
         bytes memory data = abi.encodeWithSelector(dex.revertingSwap.selector, inputAmount);
         vm.prank(customer);
         vm.expectRevert("mock: bad swap");
-        router.payERC20(o, permitData, sig, address(dex), data);
+        router.payERC20(o, permitData, sig, address(dex), data, new address[](0));
     }
 
     // ------------------------------------------------------------------
@@ -163,8 +163,10 @@ contract PayERC20Test is Harness {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, deadlineIn(3600));
         bytes memory sig = sign(o);
         vm.prank(customer);
-        vm.expectRevert(MockPermit2.SigExpired.selector);
-        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6));
+        // The permit's own failure is tolerated (L-02); with no allowance set,
+        // the pull is what refuses.
+        vm.expectRevert(MockPermit2.InsufficientAllowance.selector);
+        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
     }
 
     function test_payERC20_wrong_spender_reverts() public {
@@ -176,7 +178,7 @@ contract PayERC20Test is Harness {
         bytes memory sig = sign(o);
         vm.prank(customer);
         vm.expectRevert(MockPermit2.InsufficientAllowance.selector);
-        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6));
+        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 100e6), new address[](0));
     }
 
     function test_payERC20_permit_nonce_reuse_reverts() public {
@@ -186,8 +188,9 @@ contract PayERC20Test is Harness {
         IPaymentRouter.Order memory o = order(INTENT, 100e6, 1e6, deadlineIn(3600));
         bytes memory sig = sign(o);
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 120e6));
-        // Reuse the same nonce with a fresh intent — Permit2 rejects the nonce.
+        router.payERC20(o, encodePermit(p), sig, address(dex), ercSwapData(address(weth), inputAmount, 120e6), new address[](0));
+        // Reuse the same nonce with a fresh intent — Permit2 rejects the nonce, and
+        // since the first payment spent the allowance, the pull refuses (L-02).
         fund(address(weth), customer, inputAmount);
         bytes32 intent2 = keccak256("intent-erc20-2");
         IPaymentRouter.Order memory o2 = order(intent2, 100e6, 1e6, deadlineIn(3600));
@@ -195,8 +198,8 @@ contract PayERC20Test is Harness {
         // external call that would otherwise consume the revert expectation.
         bytes memory sig2 = sign(o2);
         vm.prank(customer);
-        vm.expectRevert(MockPermit2.NonceAlreadyUsed.selector);
-        router.payERC20(o2, encodePermit(p), sig2, address(dex), ercSwapData(address(weth), inputAmount, 120e6));
+        vm.expectRevert(MockPermit2.InsufficientAllowance.selector);
+        router.payERC20(o2, encodePermit(p), sig2, address(dex), ercSwapData(address(weth), inputAmount, 120e6), new address[](0));
     }
 
     // ------------------------------------------------------------------
@@ -218,7 +221,7 @@ contract PayERC20Test is Harness {
 
         // router=0, data="" allowed for the same-asset no-op path.
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(0), "");
+        router.payERC20(o, encodePermit(p), sig, address(0), "", new address[](0));
 
         assertEq(usdc.balanceOf(address(dex)) - dexBefore, 0, "router never called");
         assertEq(usdc.balanceOf(merchant) - m0, minOut - fee, "merchant");
@@ -239,7 +242,7 @@ contract PayERC20Test is Harness {
         bytes memory sig = sign(o);
         vm.prank(customer);
         vm.expectRevert(abi.encodeWithSelector(PaymentRouter.MinOutNotMet.selector, inputAmount, minOut));
-        router.payERC20(o, encodePermit(p), sig, address(0), "");
+        router.payERC20(o, encodePermit(p), sig, address(0), "", new address[](0));
     }
 
     function test_payERC20_sameAsset_exact_minOut_no_refund() public {
@@ -251,7 +254,7 @@ contract PayERC20Test is Harness {
         IPaymentRouter.Order memory o = order(INTENT, minOut, fee, deadlineIn(3600));
         bytes memory sig = sign(o);
         vm.prank(customer);
-        router.payERC20(o, encodePermit(p), sig, address(0), "");
+        router.payERC20(o, encodePermit(p), sig, address(0), "", new address[](0));
         assertEq(usdc.balanceOf(merchant), minOut - fee, "merchant");
         assertEq(usdc.balanceOf(treasury), fee, "treasury");
         // No refund (output == minOut) → customer fully spent, final balance 0.
